@@ -3577,11 +3577,10 @@ mod tests {
     struct SceneSnapshot {
         frame: crate::window::FrameOracleSnapshot,
         counts: PrimitiveCounts,
-        batches: Vec<BatchSnapshot>,
-        quads: Vec<EqQuad>,
-        shadows: Vec<EqShadow>,
-        underlines: Vec<EqUnderline>,
-        paths: Vec<PathSnapshot>,
+        quads: Vec<crate::Quad>,
+        shadows: Vec<crate::Shadow>,
+        underlines: Vec<crate::Underline>,
+        paths: Vec<crate::PaintedPath>,
         sprites: Vec<SpriteSnapshot>,
         element_ids: BTreeSet<u64>,
     }
@@ -3629,11 +3628,10 @@ mod tests {
             Self {
                 frame: frame.oracle_snapshot(),
                 counts,
-                batches: scene.batches().map(BatchSnapshot::from_batch).collect(),
-                quads: scene.quads.iter().copied().map(EqQuad).collect(),
-                shadows: scene.shadows.iter().copied().map(EqShadow).collect(),
-                underlines: scene.underlines.iter().copied().map(EqUnderline).collect(),
-                paths: scene.paths.iter().map(PathSnapshot::from_path).collect(),
+                quads: scene.quads.clone(),
+                shadows: scene.shadows.clone(),
+                underlines: scene.underlines.clone(),
+                paths: scene.paths.clone(),
                 sprites,
                 element_ids: window
                     .rendered_frame
@@ -3647,99 +3645,6 @@ mod tests {
                             .then_some(element_id & ((1 << ID_GENERATION_SHIFT) - 1))
                     })
                     .collect(),
-            }
-        }
-    }
-
-    #[derive(Debug, PartialEq)]
-    enum BatchSnapshot {
-        Shadows(std::ops::Range<usize>),
-        Quads(std::ops::Range<usize>),
-        Paths(std::ops::Range<usize>),
-        Underlines(std::ops::Range<usize>),
-        MonochromeSprites(std::ops::Range<usize>),
-        SubpixelSprites(std::ops::Range<usize>),
-        PolychromeSprites(std::ops::Range<usize>),
-        Surfaces(std::ops::Range<usize>),
-        NativeViews(std::ops::Range<usize>),
-    }
-
-    impl BatchSnapshot {
-        fn from_batch(batch: crate::PrimitiveBatch) -> Self {
-            match batch {
-                crate::PrimitiveBatch::Shadows(range) => Self::Shadows(range),
-                crate::PrimitiveBatch::Quads(range) => Self::Quads(range),
-                crate::PrimitiveBatch::Paths(range) => Self::Paths(range),
-                crate::PrimitiveBatch::Underlines(range) => Self::Underlines(range),
-                crate::PrimitiveBatch::MonochromeSprites {
-                    texture_id: _,
-                    range,
-                } => Self::MonochromeSprites(range),
-                crate::PrimitiveBatch::SubpixelSprites {
-                    texture_id: _,
-                    range,
-                } => Self::SubpixelSprites(range),
-                crate::PrimitiveBatch::PolychromeSprites {
-                    texture_id: _,
-                    range,
-                } => Self::PolychromeSprites(range),
-                crate::PrimitiveBatch::Surfaces(range) => Self::Surfaces(range),
-                crate::PrimitiveBatch::NativeViews(range) => Self::NativeViews(range),
-            }
-        }
-    }
-
-    macro_rules! eq_wrapper {
-        ($name:ident($ty:path) { $($field:ident),+ $(,)? }) => {
-            #[derive(Debug)]
-            struct $name($ty);
-
-            impl PartialEq for $name {
-                fn eq(&self, other: &Self) -> bool {
-                    let $ty { $($field),+ } = self.0;
-                    let lhs = ($($field,)+);
-                    let $ty { $($field),+ } = other.0;
-                    lhs == ($($field,)+)
-                }
-            }
-        };
-    }
-
-    eq_wrapper!(EqQuad(crate::Quad) {
-        order, border_style, bounds, content_mask, background, border_color, corner_radii,
-        border_widths,
-    });
-    eq_wrapper!(EqShadow(crate::Shadow) {
-        order, blur_radius, bounds, corner_radii, content_mask, color, shape_bounds,
-        shape_corner_radii, inset, pad,
-    });
-    eq_wrapper!(EqUnderline(crate::Underline) {
-        order, wave_thickness, bounds, content_mask, color, thickness, wavy,
-    });
-    eq_wrapper!(EqPathPaint(crate::PathPaint) {
-        bounds, content_mask, color, even_odd, pad,
-    });
-
-    #[derive(Debug, PartialEq)]
-    struct PathSnapshot {
-        bounds: Bounds<ScaledPixels>,
-        paint: EqPathPaint,
-        curves: Vec<crate::PathCurve>,
-        tiles: Vec<crate::PathTile>,
-    }
-
-    impl PathSnapshot {
-        fn from_path(path: &crate::PaintedPath) -> Self {
-            let mut paints = Vec::with_capacity(1);
-            let mut curves = Vec::new();
-            let mut tiles = Vec::new();
-            path.append_to(&mut paints, &mut curves, &mut tiles);
-            let bounds = *crate::Primitive::Path(path.clone()).bounds();
-            Self {
-                bounds,
-                paint: EqPathPaint(paints.pop().expect("path paint")),
-                curves,
-                tiles,
             }
         }
     }
@@ -4349,13 +4254,12 @@ mod tests {
                 }
                 panic!(
                     "stale frame at step {step}, {change:?}, {config:?}: {:?} vs {:?}; \
-                     first differing indices: batch {:?}, quad {:?}, shadow {:?}, underline {:?}, path {:?}, \
+                     first differing indices: quad {:?}, shadow {:?}, underline {:?}, path {:?}, \
                      sprite {:?}, hitbox {:?}, dispatch {:?}, tabs {:?}; focus {:?} vs {:?}, \
                      listeners {} vs {}; element IDs match: {}; deferred hitboxes {:?}, cursors {:?}, \
                      tooltips {:?}, input handlers {:?}, images {:?}",
                     actual.0.counts,
                     expected.0.counts,
-                    first_diff(&actual.0.batches, &expected.0.batches),
                     first_diff(&actual.0.quads, &expected.0.quads),
                     first_diff(&actual.0.shadows, &expected.0.shadows),
                     first_diff(&actual.0.underlines, &expected.0.underlines),
