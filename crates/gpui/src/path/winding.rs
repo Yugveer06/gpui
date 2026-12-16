@@ -60,7 +60,6 @@ impl FastFloat for f32 {
 
 /// A path's curves binned into tiles for one display scale.
 #[derive(Debug, Default)]
-#[cfg_attr(test, derive(PartialEq))]
 pub(crate) struct PathTiles {
     bounds: Bounds<ScaledPixels>,
     tiles: Vec<PathTile>,

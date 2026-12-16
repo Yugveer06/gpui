@@ -991,7 +991,6 @@ impl PrimitiveBatch {
 }
 
 #[derive(Default, Debug, Copy, Clone)]
-#[cfg_attr(test, derive(PartialEq))]
 #[repr(C)]
 #[expect(missing_docs)]
 pub struct Quad {
@@ -1012,7 +1011,6 @@ impl From<Quad> for Primitive {
 }
 
 #[derive(Debug, Copy, Clone)]
-#[cfg_attr(test, derive(PartialEq))]
 #[repr(C)]
 #[expect(missing_docs)]
 pub struct Underline {
@@ -1035,7 +1033,6 @@ impl From<Underline> for Primitive {
 }
 
 #[derive(Debug, Copy, Clone)]
-#[cfg_attr(test, derive(PartialEq))]
 #[repr(C)]
 #[expect(missing_docs)]
 pub struct Shadow {
@@ -1253,7 +1250,6 @@ impl From<PaintNativeView> for Primitive {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(test, derive(PartialEq))]
 #[repr(C)]
 #[expect(missing_docs)]
 pub struct PathPaint {
@@ -1266,7 +1262,6 @@ pub struct PathPaint {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(test, derive(PartialEq))]
 #[expect(missing_docs)]
 pub struct PaintedPath {
     order: DrawOrder,

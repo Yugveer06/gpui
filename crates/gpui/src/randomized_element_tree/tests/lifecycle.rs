@@ -178,7 +178,7 @@ fn first_frame_and_listener_lifetime(cx: &mut TestAppContext) {
                 _ => {}
             }
             let frame = observe_frame(app, driver.window, i == 1);
-            assert!(frame.0.focus.is_some());
+            assert!(frame.0.frame.focus.is_some());
             assert!(old.upgrade().is_none(), "old listener survived step {step}");
             driver.dispatch(app);
             assert_eq!(*driver.log.borrow(), expected);

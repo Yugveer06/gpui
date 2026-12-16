@@ -3574,61 +3574,21 @@ mod tests {
     }
 
     #[derive(Debug, PartialEq)]
-    enum TabOperation {
-        Group(isize),
-        End,
-        Insert(Option<usize>, isize, bool),
-    }
-
-    #[derive(Debug, PartialEq)]
     struct SceneSnapshot {
-        dispatch: Vec<crate::key_dispatch::DispatchSnapshot>,
-        tabs: Vec<TabOperation>,
-        focus: Option<usize>,
-        deferred_hitboxes: (std::ops::Range<usize>, Vec<std::ops::Range<usize>>),
-        cursor_styles: Vec<(Option<usize>, crate::CursorStyle)>,
-        tooltips: Vec<bool>,
-        input_handlers: Vec<bool>,
-        images: Vec<(crate::ImageId, usize)>,
-        mouse_listeners: usize,
+        frame: crate::window::FrameOracleSnapshot,
         counts: PrimitiveCounts,
-        quads: Vec<crate::Quad>,
-        shadows: Vec<crate::Shadow>,
-        underlines: Vec<crate::Underline>,
-        paths: Vec<crate::PaintedPath>,
+        batches: Vec<BatchSnapshot>,
+        quads: Vec<EqQuad>,
+        shadows: Vec<EqShadow>,
+        underlines: Vec<EqUnderline>,
+        paths: Vec<PathSnapshot>,
         sprites: Vec<SpriteSnapshot>,
         element_ids: BTreeSet<u64>,
     }
 
     impl SceneSnapshot {
         fn from_window(window: &Window) -> Self {
-            use crate::tab_stop::TabStopOperation;
             let frame = &window.rendered_frame;
-            let dispatch = &frame.dispatch_tree;
-            assert!(
-                frame.mouse_listeners.iter().all(Option::is_some),
-                "missing mouse listener"
-            );
-            let hitbox_indices: FxHashMap<_, _> = frame
-                .hitboxes
-                .iter()
-                .enumerate()
-                .map(|(ix, hitbox)| (hitbox.id, ix))
-                .collect();
-            let tabs = frame
-                .tab_stops
-                .insertion_history
-                .iter()
-                .map(|op| match op {
-                    TabStopOperation::Insert(handle) => TabOperation::Insert(
-                        dispatch.focus_index(handle.id),
-                        handle.tab_index,
-                        handle.tab_stop,
-                    ),
-                    TabStopOperation::Group(index) => TabOperation::Group(*index),
-                    TabStopOperation::GroupEnd => TabOperation::End,
-                })
-                .collect();
             let scene = &frame.scene;
             let counts = scene.primitive_counts();
             // Neither is generated here. Don't silently accept an unexamined lane.
@@ -3667,36 +3627,13 @@ mod tests {
                 }))
                 .collect();
             Self {
-                dispatch: dispatch.snapshot(),
-                tabs,
-                focus: frame
-                    .focus
-                    .map(|id| dispatch.focus_index(id).expect("focused node missing")),
-                deferred_hitboxes: frame.deferred_hitbox_indices(),
-                cursor_styles: frame
-                    .cursor_styles
-                    .iter()
-                    .map(|request| {
-                        (
-                            request.hitbox_id.map(|id| hitbox_indices[&id]),
-                            request.style,
-                        )
-                    })
-                    .collect(),
-                tooltips: frame.tooltip_requests.iter().map(Option::is_some).collect(),
-                input_handlers: frame.input_handlers.iter().map(Option::is_some).collect(),
-                images: frame
-                    .painted_images
-                    .iter()
-                    .map(|image| (image.image_id, image.frame_index))
-                    .collect(),
-                mouse_listeners: frame.mouse_listeners.len(),
+                frame: frame.oracle_snapshot(),
                 counts,
-                quads: scene.quads.clone(),
-                shadows: scene.shadows.clone(),
-                underlines: scene.underlines.clone(),
-                // Cloning a path shares its immutable tile and curve arrays.
-                paths: scene.paths.clone(),
+                batches: scene.batches().map(BatchSnapshot::from_batch).collect(),
+                quads: scene.quads.iter().copied().map(EqQuad).collect(),
+                shadows: scene.shadows.iter().copied().map(EqShadow).collect(),
+                underlines: scene.underlines.iter().copied().map(EqUnderline).collect(),
+                paths: scene.paths.iter().map(PathSnapshot::from_path).collect(),
                 sprites,
                 element_ids: window
                     .rendered_frame
@@ -3710,6 +3647,99 @@ mod tests {
                             .then_some(element_id & ((1 << ID_GENERATION_SHIFT) - 1))
                     })
                     .collect(),
+            }
+        }
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum BatchSnapshot {
+        Shadows(std::ops::Range<usize>),
+        Quads(std::ops::Range<usize>),
+        Paths(std::ops::Range<usize>),
+        Underlines(std::ops::Range<usize>),
+        MonochromeSprites(std::ops::Range<usize>),
+        SubpixelSprites(std::ops::Range<usize>),
+        PolychromeSprites(std::ops::Range<usize>),
+        Surfaces(std::ops::Range<usize>),
+        NativeViews(std::ops::Range<usize>),
+    }
+
+    impl BatchSnapshot {
+        fn from_batch(batch: crate::PrimitiveBatch) -> Self {
+            match batch {
+                crate::PrimitiveBatch::Shadows(range) => Self::Shadows(range),
+                crate::PrimitiveBatch::Quads(range) => Self::Quads(range),
+                crate::PrimitiveBatch::Paths(range) => Self::Paths(range),
+                crate::PrimitiveBatch::Underlines(range) => Self::Underlines(range),
+                crate::PrimitiveBatch::MonochromeSprites {
+                    texture_id: _,
+                    range,
+                } => Self::MonochromeSprites(range),
+                crate::PrimitiveBatch::SubpixelSprites {
+                    texture_id: _,
+                    range,
+                } => Self::SubpixelSprites(range),
+                crate::PrimitiveBatch::PolychromeSprites {
+                    texture_id: _,
+                    range,
+                } => Self::PolychromeSprites(range),
+                crate::PrimitiveBatch::Surfaces(range) => Self::Surfaces(range),
+                crate::PrimitiveBatch::NativeViews(range) => Self::NativeViews(range),
+            }
+        }
+    }
+
+    macro_rules! eq_wrapper {
+        ($name:ident($ty:path) { $($field:ident),+ $(,)? }) => {
+            #[derive(Debug)]
+            struct $name($ty);
+
+            impl PartialEq for $name {
+                fn eq(&self, other: &Self) -> bool {
+                    let $ty { $($field),+ } = self.0;
+                    let lhs = ($($field,)+);
+                    let $ty { $($field),+ } = other.0;
+                    lhs == ($($field,)+)
+                }
+            }
+        };
+    }
+
+    eq_wrapper!(EqQuad(crate::Quad) {
+        order, border_style, bounds, content_mask, background, border_color, corner_radii,
+        border_widths,
+    });
+    eq_wrapper!(EqShadow(crate::Shadow) {
+        order, blur_radius, bounds, corner_radii, content_mask, color, shape_bounds,
+        shape_corner_radii, inset, pad,
+    });
+    eq_wrapper!(EqUnderline(crate::Underline) {
+        order, wave_thickness, bounds, content_mask, color, thickness, wavy,
+    });
+    eq_wrapper!(EqPathPaint(crate::PathPaint) {
+        bounds, content_mask, color, even_odd, pad,
+    });
+
+    #[derive(Debug, PartialEq)]
+    struct PathSnapshot {
+        bounds: Bounds<ScaledPixels>,
+        paint: EqPathPaint,
+        curves: Vec<crate::PathCurve>,
+        tiles: Vec<crate::PathTile>,
+    }
+
+    impl PathSnapshot {
+        fn from_path(path: &crate::PaintedPath) -> Self {
+            let mut paints = Vec::with_capacity(1);
+            let mut curves = Vec::new();
+            let mut tiles = Vec::new();
+            path.append_to(&mut paints, &mut curves, &mut tiles);
+            let bounds = *crate::Primitive::Path(path.clone()).bounds();
+            Self {
+                bounds,
+                paint: EqPathPaint(paints.pop().expect("path paint")),
+                curves,
+                tiles,
             }
         }
     }
@@ -4036,8 +4066,8 @@ mod tests {
                 && initial.counts.monochrome_sprites > 0
                 && initial.counts.polychrome_sprites > 0
         );
-        assert!(!initial.tabs.is_empty());
-        assert!(!initial.dispatch.is_empty());
+        assert!(!initial.frame.tabs.is_empty());
+        assert!(!initial.frame.dispatch.is_empty());
         let mut focus = None;
         for step in 0..12 {
             cx.update_window(window, |_, window, cx| {
@@ -4051,32 +4081,20 @@ mod tests {
                     cx.dispatcher
                         .advance_clock(std::time::Duration::from_millis(600));
                     cx.run_until_parked();
-                    draw_window(window, cx);
-                    assert!(
-                        cx.update_window(window, |_, window, _| !window
-                            .rendered_frame
-                            .tooltip_requests
-                            .is_empty())
-                            .unwrap()
-                    );
+                    let hovered = draw_window(window, cx);
+                    assert!(!hovered.frame.tooltips.is_empty());
                 }
                 3 => assert!(cx.update(|cx| cx.has_active_drag()), "drag did not start"),
                 5 => assert!(!cx.update(|cx| cx.has_active_drag())),
                 6 => {
-                    focus = frame.focus;
+                    focus = frame.frame.focus;
                     assert!(focus.is_some());
                 }
-                7 => assert_ne!(frame.focus, focus),
+                7 => assert_ne!(frame.frame.focus, focus),
                 8 => assert!(root.read_with(cx, |tree, _| {
                     tree.scroll_handles.borrow()[&u64::MAX].offset().y < px(0.)
                 })),
-                11 => assert!(
-                    cx.update_window(window, |_, window, _| window
-                        .rendered_frame
-                        .tooltip_requests
-                        .is_empty())
-                        .unwrap()
-                ),
+                11 => assert!(frame.frame.tooltips.is_empty()),
                 _ => {}
             }
         }
@@ -4248,7 +4266,7 @@ mod tests {
                 apps[0].run_until_parked();
                 let [hovered, refreshed] =
                     [0, 1].map(|index| observe_frame(apps[index], windows[index].0, index == 1));
-                assert!(hovered.0.tooltips.contains(&true));
+                assert!(hovered.0.frame.tooltips.contains(&true));
                 assert_eq!(hovered, refreshed, "tooltip frame for {config:?}");
             }
             let change = match (config.paint, step) {
@@ -4331,30 +4349,40 @@ mod tests {
                 }
                 panic!(
                     "stale frame at step {step}, {change:?}, {config:?}: {:?} vs {:?}; \
-                     first differing indices: quad {:?}, shadow {:?}, underline {:?}, path {:?}, \
+                     first differing indices: batch {:?}, quad {:?}, shadow {:?}, underline {:?}, path {:?}, \
                      sprite {:?}, hitbox {:?}, dispatch {:?}, tabs {:?}; focus {:?} vs {:?}, \
                      listeners {} vs {}; element IDs match: {}; deferred hitboxes {:?}, cursors {:?}, \
                      tooltips {:?}, input handlers {:?}, images {:?}",
                     actual.0.counts,
                     expected.0.counts,
+                    first_diff(&actual.0.batches, &expected.0.batches),
                     first_diff(&actual.0.quads, &expected.0.quads),
                     first_diff(&actual.0.shadows, &expected.0.shadows),
                     first_diff(&actual.0.underlines, &expected.0.underlines),
                     first_diff(&actual.0.paths, &expected.0.paths),
                     first_diff(&actual.0.sprites, &expected.0.sprites),
                     first_diff(&actual.1, &expected.1),
-                    first_diff(&actual.0.dispatch, &expected.0.dispatch),
-                    first_diff(&actual.0.tabs, &expected.0.tabs),
-                    actual.0.focus,
-                    expected.0.focus,
-                    actual.0.mouse_listeners,
-                    expected.0.mouse_listeners,
+                    first_diff(&actual.0.frame.dispatch, &expected.0.frame.dispatch),
+                    first_diff(&actual.0.frame.tabs, &expected.0.frame.tabs),
+                    actual.0.frame.focus,
+                    expected.0.frame.focus,
+                    actual.0.frame.mouse_listeners,
+                    expected.0.frame.mouse_listeners,
                     actual.0.element_ids == expected.0.element_ids,
-                    (&actual.0.deferred_hitboxes, &expected.0.deferred_hitboxes),
-                    first_diff(&actual.0.cursor_styles, &expected.0.cursor_styles),
-                    first_diff(&actual.0.tooltips, &expected.0.tooltips),
-                    first_diff(&actual.0.input_handlers, &expected.0.input_handlers),
-                    first_diff(&actual.0.images, &expected.0.images)
+                    (
+                        &actual.0.frame.deferred_hitboxes,
+                        &expected.0.frame.deferred_hitboxes,
+                    ),
+                    first_diff(
+                        &actual.0.frame.cursor_styles,
+                        &expected.0.frame.cursor_styles,
+                    ),
+                    first_diff(&actual.0.frame.tooltips, &expected.0.frame.tooltips),
+                    first_diff(
+                        &actual.0.frame.input_handlers,
+                        &expected.0.frame.input_handlers,
+                    ),
+                    first_diff(&actual.0.frame.images, &expected.0.frame.images)
                 );
             }
         }
